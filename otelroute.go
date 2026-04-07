@@ -52,12 +52,8 @@ func SetRoute(r *http.Request, route string) {
 //   - network.protocol.version — e.g. "1.1" or "2.0"
 //
 // It is a no-op when there is no recording span in the request context.
-func New(next http.Handler, opts ...Option) (http.Handler, error) {
-	cfg, err := newConfig(opts...)
-	if err != nil {
-		return nil, err
-	}
-	return &middleware{next: next, cfg: cfg}, nil
+func New(next http.Handler, opts ...Option) http.Handler {
+	return &middleware{next: next, cfg: newConfig(opts...)}
 }
 
 type middleware struct {

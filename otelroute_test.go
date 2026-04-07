@@ -1,18 +1,18 @@
 package otelroute_test
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"testing"
 
+	"github.com/grafana/clusterurl/pkg/clusterurl"
 	otelroute "github.com/t00mas/go-otelroute"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/sdk/trace"
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 	semconv "go.opentelemetry.io/otel/semconv/v1.26.0"
 	oteltrace "go.opentelemetry.io/otel/trace"
-
-	"context"
 )
 
 func newTestTracer(t *testing.T) (*trace.TracerProvider, *tracetest.SpanRecorder) {
@@ -41,10 +41,7 @@ func findAttr(attrs []attribute.KeyValue, key attribute.Key) (attribute.Value, b
 func TestHTTPRouteInferred(t *testing.T) {
 	tp, recorder := newTestTracer(t)
 
-	mw, err := otelroute.New(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
-	if err != nil {
-		t.Fatal(err)
-	}
+	mw := otelroute.New(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
 
 	r, span := startRequest(tp, http.MethodGet, "/users/42/profile")
 	mw.ServeHTTP(httptest.NewRecorder(), r)
@@ -67,12 +64,9 @@ func TestHTTPRouteInferred(t *testing.T) {
 func TestHTTPRouteExplicit(t *testing.T) {
 	tp, recorder := newTestTracer(t)
 
-	mw, err := otelroute.New(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	mw := otelroute.New(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		otelroute.SetRoute(r, "/users/{id}/profile")
 	}))
-	if err != nil {
-		t.Fatal(err)
-	}
 
 	r, span := startRequest(tp, http.MethodGet, "/users/42/profile")
 	mw.ServeHTTP(httptest.NewRecorder(), r)
@@ -88,13 +82,33 @@ func TestHTTPRouteExplicit(t *testing.T) {
 	}
 }
 
-func TestClientAddressXForwardedFor(t *testing.T) {
+func TestWithClusterer(t *testing.T) {
 	tp, recorder := newTestTracer(t)
 
-	mw, err := otelroute.New(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+	c, err := clusterurl.NewClusterURLClassifier(nil)
 	if err != nil {
 		t.Fatal(err)
 	}
+	mw := otelroute.New(
+		http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}),
+		otelroute.WithClusterer(c),
+	)
+
+	r, span := startRequest(tp, http.MethodGet, "/items/99")
+	mw.ServeHTTP(httptest.NewRecorder(), r)
+	span.End()
+
+	spans := recorder.Ended()
+	_, ok := findAttr(spans[0].Attributes(), semconv.HTTPRouteKey)
+	if !ok {
+		t.Fatal("http.route not set when using WithClusterer")
+	}
+}
+
+func TestClientAddressXForwardedFor(t *testing.T) {
+	tp, recorder := newTestTracer(t)
+
+	mw := otelroute.New(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
 
 	r, span := startRequest(tp, http.MethodGet, "/")
 	r.Header.Set("X-Forwarded-For", "203.0.113.5, 10.0.0.1")
@@ -111,13 +125,30 @@ func TestClientAddressXForwardedFor(t *testing.T) {
 	}
 }
 
+func TestClientAddressXForwardedForSingleIP(t *testing.T) {
+	tp, recorder := newTestTracer(t)
+
+	mw := otelroute.New(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+
+	r, span := startRequest(tp, http.MethodGet, "/")
+	r.Header.Set("X-Forwarded-For", "203.0.113.9") // no comma
+	mw.ServeHTTP(httptest.NewRecorder(), r)
+	span.End()
+
+	spans := recorder.Ended()
+	val, ok := findAttr(spans[0].Attributes(), semconv.ClientAddressKey)
+	if !ok {
+		t.Fatal("client.address not set")
+	}
+	if got := val.AsString(); got != "203.0.113.9" {
+		t.Errorf("expected 203.0.113.9, got %s", got)
+	}
+}
+
 func TestClientAddressXRealIP(t *testing.T) {
 	tp, recorder := newTestTracer(t)
 
-	mw, err := otelroute.New(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
-	if err != nil {
-		t.Fatal(err)
-	}
+	mw := otelroute.New(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
 
 	r, span := startRequest(tp, http.MethodGet, "/")
 	r.Header.Set("X-Real-IP", "198.51.100.7")
@@ -137,10 +168,7 @@ func TestClientAddressXRealIP(t *testing.T) {
 func TestClientAddressRemoteAddr(t *testing.T) {
 	tp, recorder := newTestTracer(t)
 
-	mw, err := otelroute.New(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
-	if err != nil {
-		t.Fatal(err)
-	}
+	mw := otelroute.New(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
 
 	r, span := startRequest(tp, http.MethodGet, "/")
 	r.RemoteAddr = "192.0.2.1:54321"
@@ -157,13 +185,30 @@ func TestClientAddressRemoteAddr(t *testing.T) {
 	}
 }
 
+func TestClientAddressMalformedRemoteAddr(t *testing.T) {
+	tp, recorder := newTestTracer(t)
+
+	mw := otelroute.New(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+
+	r, span := startRequest(tp, http.MethodGet, "/")
+	r.RemoteAddr = "not-an-addr" // no port — SplitHostPort fails
+	mw.ServeHTTP(httptest.NewRecorder(), r)
+	span.End()
+
+	spans := recorder.Ended()
+	val, ok := findAttr(spans[0].Attributes(), semconv.ClientAddressKey)
+	if !ok {
+		t.Fatal("client.address not set")
+	}
+	if got := val.AsString(); got != "not-an-addr" {
+		t.Errorf("expected raw RemoteAddr fallback, got %s", got)
+	}
+}
+
 func TestNetworkProtocolVersion(t *testing.T) {
 	tp, recorder := newTestTracer(t)
 
-	mw, err := otelroute.New(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
-	if err != nil {
-		t.Fatal(err)
-	}
+	mw := otelroute.New(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
 
 	r, span := startRequest(tp, http.MethodGet, "/")
 	r.Proto = "HTTP/2.0"
@@ -180,11 +225,25 @@ func TestNetworkProtocolVersion(t *testing.T) {
 	}
 }
 
-func TestNoSpanNoOp(t *testing.T) {
-	mw, err := otelroute.New(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
-	if err != nil {
-		t.Fatal(err)
+func TestNetworkProtocolVersionNoSlash(t *testing.T) {
+	tp, recorder := newTestTracer(t)
+
+	mw := otelroute.New(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+
+	r, span := startRequest(tp, http.MethodGet, "/")
+	r.Proto = "" // no slash — protoVersion returns ""
+	mw.ServeHTTP(httptest.NewRecorder(), r)
+	span.End()
+
+	spans := recorder.Ended()
+	_, ok := findAttr(spans[0].Attributes(), semconv.NetworkProtocolVersionKey)
+	if ok {
+		t.Error("network.protocol.version should not be set for empty proto")
 	}
+}
+
+func TestNoSpanNoOp(t *testing.T) {
+	mw := otelroute.New(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
 	// No span in context — should not panic
 	r := httptest.NewRequest(http.MethodGet, "/users/42", nil)
 	mw.ServeHTTP(httptest.NewRecorder(), r)
