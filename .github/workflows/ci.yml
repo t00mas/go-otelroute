@@ -15,7 +15,11 @@ jobs:
           go-version-file: go.mod
           cache: true
       - run: go build ./...
-      - run: go test -race -count=1 ./...
+      - run: go test -race -count=1 -coverprofile=coverage.out ./...
+      - uses: codecov/codecov-action@v5
+        with:
+          files: coverage.out
+          fail_ci_if_error: false
 
   lint:
     runs-on: ubuntu-latest

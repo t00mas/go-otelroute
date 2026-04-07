@@ -1,5 +1,9 @@
 # go-otelroute
 
+[![CI](https://github.com/t00mas/go-otelroute/actions/workflows/ci.yml/badge.svg)](https://github.com/t00mas/go-otelroute/actions/workflows/ci.yml)
+[![codecov](https://codecov.io/gh/t00mas/go-otelroute/branch/main/graph/badge.svg)](https://codecov.io/gh/t00mas/go-otelroute)
+[![Go Reference](https://pkg.go.dev/badge/github.com/t00mas/go-otelroute.svg)](https://pkg.go.dev/github.com/t00mas/go-otelroute)
+
 Go HTTP middleware that enriches active [OpenTelemetry](https://opentelemetry.io/) spans with missing [semantic convention](https://opentelemetry.io/docs/specs/semconv/http/http-spans/) attributes.
 
 ## The problem
