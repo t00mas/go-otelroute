@@ -1,6 +1,6 @@
 module github.com/t00mas/go-otelroute
 
-go 1.25.7
+go 1.25.0
 
 require (
 	github.com/grafana/clusterurl v0.2.1
